@@ -84,6 +84,7 @@ use crate::app_state::{
     PaneNodeSnapshot, PaneUuid, RightPanelSnapshot, SettingsPaneSnapshot, TabSnapshot,
     TerminalPaneSnapshot, WindowSnapshot, WorkflowPaneSnapshot,
 };
+use crate::claude_profiles::ClaudeProfilesManager;
 use crate::code_review::diff_state::DiffStateModel;
 #[cfg(feature = "local_fs")]
 use crate::code_review::CodeReviewTelemetryEvent;
@@ -260,14 +261,16 @@ use crate::notebooks::manager::{NotebookManager, NotebookSource};
 #[cfg(feature = "local_fs")]
 use crate::pane_group::FilePane;
 use crate::pane_group::{
-    self, AnyPaneContent, CodeDiffPane, CodePane, Direction, NewTerminalOptions, PanesLayout,
-    TabBarHoverIndex,
+    self, ActivePaneAnalyticsInfo, AnyPaneContent, CodeDiffPane, CodePane, Direction,
+    NewTerminalOptions, PanesLayout, TabBarHoverIndex,
 };
 use crate::remote_server::manager::RemoteServerManager;
 #[cfg(feature = "local_fs")]
 use crate::remote_server::manager::RemoteServerManagerEvent;
+use crate::tab_analytics::model::TabAnalytics;
 use crate::terminal::keys_settings::KeysSettings;
 use crate::terminal::shared_session::SharedSessionActionSource;
+use crate::workspace::tab_analytics_bar::render_tab_analytics_bar;
 
 use crate::ai::blocklist::agent_view::editor::{AgentToolbarEditorEvent, AgentToolbarEditorModal};
 use crate::prompt::editor_modal::{
@@ -280,7 +283,9 @@ use crate::resource_center::{
     ResourceCenterEvent, ResourceCenterPage, ResourceCenterView, Tip, TipAction, TipsCompleted,
 };
 use crate::reward_view::{RewardEvent, RewardKind, RewardView};
-use crate::root_view::{quake_mode_window_id, NewWorkspaceSource, OpenLaunchConfigArg};
+use crate::root_view::{
+    quake_mode_window_id, NewWorkspaceSource, OpenLaunchConfigArg, OpenNewWithShellArg,
+};
 use crate::search::command_search::searcher::{
     AcceptedHistoryItem, AcceptedWorkflow, CommandSearchItemAction,
 };
@@ -535,6 +540,11 @@ use crate::terminal::view::LeftPanelTargetView;
 
 /// The padding that should be applied to the workspace as a whole.
 pub const WORKSPACE_PADDING: f32 = 1.0;
+
+/// How often the bottom analytics strip refreshes the active pane's
+/// CPU/RAM/token snapshot. CPU sampling is cheap each tick; the heavier
+/// session-log parse is throttled inside the [`TabAnalytics`] model.
+const ANALYTICS_REFRESH_INTERVAL: Duration = Duration::from_millis(2000);
 
 /// The minimum font size at which terminal text will be rendered.
 const MIN_FONT_SIZE: f32 = 5.0;
@@ -3214,6 +3224,10 @@ impl Workspace {
         // pushed by `subscribe_to_settings_errors` and `dismiss_workspace_banner`.
         ws.sync_settings_error_state_into_settings_pane(ctx);
 
+        // Begin the recurring refresh that keeps the bottom analytics strip
+        // (CPU/RAM/token usage for the active terminal pane) live.
+        ws.schedule_analytics_refresh(ctx);
+
         let weak_handle = ctx.handle();
         WorkspaceRegistry::handle(ctx).update(ctx, |registry, _| {
             registry.register(window_id, weak_handle);
@@ -3581,8 +3595,14 @@ impl Workspace {
             NewWorkspaceSource::Empty {
                 previous_active_window,
                 shell,
+                claude_profile_id,
             } => {
-                self.configure_empty_workspace(previous_active_window, shell, ctx);
+                self.configure_empty_workspace(
+                    previous_active_window,
+                    shell,
+                    claude_profile_id,
+                    ctx,
+                );
                 self.maybe_auto_open_conversation_list(ctx);
             }
             NewWorkspaceSource::Restored {
@@ -3872,6 +3892,7 @@ impl Workspace {
         &mut self,
         previous_active_window: Option<WindowId>,
         shell: Option<AvailableShell>,
+        claude_profile_id: Option<i32>,
         ctx: &mut ViewContext<Self>,
     ) {
         let show_warp_home = !ContextFlag::CreateNewSession.is_enabled();
@@ -3882,12 +3903,13 @@ impl Workspace {
             } else if FeatureFlag::WelcomeTab.is_enabled() {
                 self.add_welcome_tab(ctx);
             } else {
-                self.add_new_session_tab_with_default_mode(
+                self.add_new_session_tab_with_default_mode_and_profile(
                     NewSessionSource::Window,
                     previous_active_window,
                     shell,
                     None,  /* ai_conversation */
                     false, /* hide_homepage */
+                    claude_profile_id,
                     ctx,
                 );
                 self.check_and_trigger_onboarding(ctx);
@@ -4352,6 +4374,7 @@ impl Workspace {
             None,
             false,
             DefaultSessionModeBehavior::Ignore,
+            None, /* claude_profile_id */
             ctx,
         );
         self.active_tab_pane_group().update(ctx, |pane_group, ctx| {
@@ -4385,6 +4408,7 @@ impl Workspace {
             None,
             false,
             DefaultSessionModeBehavior::Ignore,
+            None, /* claude_profile_id */
             ctx,
         );
         self.active_tab_pane_group().update(ctx, |pane_group, ctx| {
@@ -4860,6 +4884,33 @@ impl Workspace {
     pub fn active_tab_pane_group(&self) -> &ViewHandle<PaneGroup> {
         self.get_pane_group_view(self.active_tab_index)
             .expect("Active tab index entry should exist")
+    }
+
+    /// Per-tab info for the active tab's active terminal pane, for display in the status bar.
+    /// Returns the default (all `None`) when the active pane is not a terminal.
+    pub fn active_pane_analytics_info(&self, ctx: &AppContext) -> ActivePaneAnalyticsInfo {
+        self.active_tab_pane_group()
+            .as_ref(ctx)
+            .active_pane_analytics_info(ctx)
+    }
+
+    /// Recurring refresh that feeds the active pane's analytics info into the
+    /// [`TabAnalytics`] singleton and repaints, so the bottom analytics strip
+    /// shows live CPU/RAM/token usage. Reschedules itself; the model throttles
+    /// its own heavier work internally.
+    fn schedule_analytics_refresh(&mut self, ctx: &mut ViewContext<Self>) {
+        let info = self.active_pane_analytics_info(ctx);
+        TabAnalytics::handle(ctx).update(ctx, |analytics, ctx| analytics.refresh(info, ctx));
+        ctx.notify();
+
+        ctx.spawn(
+            async {
+                warpui::r#async::Timer::after(ANALYTICS_REFRESH_INTERVAL).await;
+            },
+            |me, _, ctx| {
+                me.schedule_analytics_refresh(ctx);
+            },
+        );
     }
 
     /// Attempts to get selected text from the focused pane.
@@ -6099,6 +6150,9 @@ impl Workspace {
 
                 #[cfg(feature = "local_tty")]
                 if FeatureFlag::ShellSelector.is_enabled() {
+                    // Fetch the profiles up front so we don't borrow `ctx` while
+                    // the AvailableShells model is also borrowed below.
+                    let claude_profiles = ClaudeProfilesManager::as_ref(ctx).list();
                     AvailableShells::handle(ctx).read(ctx, |model, _| {
                         for shell in model.get_available_shells() {
                             let shell_name = model.display_name_for_shell(shell);
@@ -6109,13 +6163,29 @@ impl Workspace {
                                 })
                                 .map(|shell_indicator_type| shell_indicator_type.to_icon())
                                 .unwrap_or(icons::Icon::Terminal);
-                            let item = MenuItemFields::new(shell_name)
+                            let item = MenuItemFields::new(shell_name.to_string())
                                 .with_on_select_action(WorkspaceAction::AddTabWithShell {
                                     shell: shell.clone(),
                                     source: AddTabWithShellSource::ShellSelectorMenu,
+                                    claude_profile_id: None,
                                 })
                                 .with_icon(icon);
                             menu_items.push(item.into_item());
+
+                            // One additional entry per Claude profile, so a tab
+                            // can be launched directly under a sandboxed profile.
+                            for profile in &claude_profiles {
+                                let label =
+                                    format!("{shell_name} (Claude profile: {})", profile.name);
+                                let profile_item = MenuItemFields::new(label)
+                                    .with_on_select_action(WorkspaceAction::AddTabWithShell {
+                                        shell: shell.clone(),
+                                        source: AddTabWithShellSource::ShellSelectorMenu,
+                                        claude_profile_id: Some(profile.id),
+                                    })
+                                    .with_icon(icon);
+                                menu_items.push(profile_item.into_item());
+                            }
                         }
                     });
                 }
@@ -10619,6 +10689,7 @@ impl Workspace {
                     None,
                     true, /* hide_homepage */
                     DefaultSessionModeBehavior::Ignore,
+                    None, /* claude_profile_id */
                     ctx,
                 );
                 ctx.notify();
@@ -10657,6 +10728,7 @@ impl Workspace {
         &mut self,
         shell: AvailableShell,
         source: AddTabWithShellSource,
+        claude_profile_id: Option<i32>,
         ctx: &mut ViewContext<Self>,
     ) {
         send_telemetry_from_ctx!(
@@ -10666,12 +10738,13 @@ impl Workspace {
             },
             ctx
         );
-        self.add_new_session_tab_with_default_mode(
+        self.add_new_session_tab_with_default_mode_and_profile(
             NewSessionSource::Tab,
             Some(ctx.window_id()),
             Some(shell),
             None,
             false,
+            claude_profile_id,
             ctx,
         );
         ctx.notify();
@@ -10693,6 +10766,33 @@ impl Workspace {
             conversation_restoration,
             hide_homepage,
             DefaultSessionModeBehavior::Apply,
+            None, /* claude_profile_id */
+            ctx,
+        );
+    }
+
+    /// Like [`Self::add_new_session_tab_with_default_mode`] but also injects
+    /// the env vars from a Claude profile (if one is provided) into the new
+    /// terminal session.
+    #[allow(clippy::too_many_arguments)]
+    fn add_new_session_tab_with_default_mode_and_profile(
+        &mut self,
+        new_session_source: NewSessionSource,
+        previous_session_window_id: Option<WindowId>,
+        chosen_shell: Option<AvailableShell>,
+        conversation_restoration: Option<ConversationRestorationInNewPaneType>,
+        hide_homepage: bool,
+        claude_profile_id: Option<i32>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        self.add_new_session_tab_internal_with_default_session_mode_behavior(
+            new_session_source,
+            previous_session_window_id,
+            chosen_shell,
+            conversation_restoration,
+            hide_homepage,
+            DefaultSessionModeBehavior::Apply,
+            claude_profile_id,
             ctx,
         );
     }
@@ -10706,6 +10806,7 @@ impl Workspace {
         conversation_restoration: Option<ConversationRestorationInNewPaneType>,
         hide_homepage: bool,
         default_session_mode_behavior: DefaultSessionModeBehavior,
+        claude_profile_id: Option<i32>,
         ctx: &mut ViewContext<Self>,
     ) {
         // Check if we should default to agent mode (only for new sessions, not restorations)
@@ -10740,12 +10841,16 @@ impl Workspace {
             )
         });
 
+        let env_vars = claude_profile_env_vars(claude_profile_id, ctx);
+
         self.add_tab_with_pane_layout(
             PanesLayout::SingleTerminal(Box::new(NewTerminalOptions {
                 shell: chosen_shell,
                 initial_directory: startup_directory,
+                env_vars,
                 conversation_restoration,
                 hide_homepage,
+                claude_profile_id,
                 ..Default::default()
             })),
             Arc::new(HashMap::new()),
@@ -16192,6 +16297,7 @@ impl Workspace {
                     None,
                     false,
                     DefaultSessionModeBehavior::Ignore,
+                    None, /* claude_profile_id */
                     ctx,
                 );
                 ctx.notify();
@@ -16340,6 +16446,7 @@ impl Workspace {
             None,  // Conversation restoration
             false, // Hide the agent view homepage
             DefaultSessionModeBehavior::Ignore,
+            None, /* claude_profile_id */
             ctx,
         );
 
@@ -18566,12 +18673,26 @@ impl Workspace {
             ChildView::new(&active_tab_data.pane_group).finish()
         };
 
-        let terminal_content = match self.maybe_render_workspace_banner(app, appearance) {
+        let content_above_analytics = match self.maybe_render_workspace_banner(app, appearance) {
             Some(banner_element) => Flex::column()
                 .with_child(banner_element)
                 .with_child(Shrinkable::new(1., active_content).finish())
                 .finish(),
             None => active_content,
+        };
+
+        // Append the live analytics strip (Claude profile + CPU/RAM/token
+        // usage for the active terminal pane) at the very bottom of the main
+        // content column, below the terminal area. Returns `None` for
+        // non-terminal panes, in which case nothing is added.
+        let analytics_bar =
+            render_tab_analytics_bar(TabAnalytics::as_ref(app).snapshot(), appearance);
+        let terminal_content = match analytics_bar {
+            Some(analytics_bar) => Flex::column()
+                .with_child(Shrinkable::new(1., content_above_analytics).finish())
+                .with_child(analytics_bar)
+                .finish(),
+            None => content_above_analytics,
         };
 
         let vertical_tabs_active =
@@ -20207,13 +20328,16 @@ impl TypedActionView for Workspace {
                     None,
                     *hide_homepage,
                     DefaultSessionModeBehavior::Ignore,
+                    None, /* claude_profile_id */
                     ctx,
                 );
                 ctx.notify();
             }
-            AddTabWithShell { shell, source } => {
-                self.add_tab_with_shell(shell.clone(), *source, ctx)
-            }
+            AddTabWithShell {
+                shell,
+                source,
+                claude_profile_id,
+            } => self.add_tab_with_shell(shell.clone(), *source, *claude_profile_id, ctx),
             AddGetStartedTab => self.add_get_started_tab(ctx),
             AddAmbientAgentTab => self.add_ambient_agent_tab(ctx),
             AddAgentTab => self.add_terminal_tab_with_new_agent_view(ctx),
@@ -21249,8 +21373,17 @@ impl TypedActionView for Workspace {
             AddWindow => {
                 ctx.dispatch_global_action("root_view:open_new", ());
             }
-            AddWindowWithShell { shell } => {
-                ctx.dispatch_global_action("root_view:open_new_with_shell", Some(shell.clone()));
+            AddWindowWithShell {
+                shell,
+                claude_profile_id,
+            } => {
+                ctx.dispatch_global_action(
+                    "root_view:open_new_with_shell",
+                    OpenNewWithShellArg {
+                        shell: Some(shell.clone()),
+                        claude_profile_id: *claude_profile_id,
+                    },
+                );
             }
             NavigatePrevPaneOrPanel => {
                 self.navigate_pane_or_panel(PanePanelDirection::Prev, ctx);
@@ -24221,6 +24354,25 @@ pub(crate) fn tab_bar_rects_for_window(window_id: WindowId, app: &AppContext) ->
 
 /// Renders the floating chip shown in the target window during a cross-window
 /// ghost drag. The chip's contents come from the same render code paths used
+/// Build the environment-variable map for a Claude profile id, looked up
+/// from [`ClaudeProfilesManager`]. Returns an empty map when `claude_profile_id`
+/// is `None` or the profile no longer exists.
+fn claude_profile_env_vars(
+    claude_profile_id: Option<i32>,
+    ctx: &AppContext,
+) -> HashMap<std::ffi::OsString, std::ffi::OsString> {
+    let Some(profile_id) = claude_profile_id else {
+        return HashMap::new();
+    };
+    let Some(profile) = ClaudeProfilesManager::as_ref(ctx).get_by_id(profile_id) else {
+        log::warn!(
+            "Claude profile {profile_id} not found while building env vars; falling back to no extra env"
+        );
+        return HashMap::new();
+    };
+    crate::claude_profiles::env::build_env_vars(&profile)
+}
+
 /// by the source layout (`TabComponent` for horizontal, `render_tab_group`
 /// for vertical) by reading the dragged tab from the source/preview
 /// workspace, so the chip looks identical to the source tab. The chip is

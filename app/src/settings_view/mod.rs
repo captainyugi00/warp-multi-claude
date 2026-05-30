@@ -28,6 +28,7 @@ use about_page::AboutPageView;
 use ai_page::{AISettingsPageAction, AISettingsPageEvent, AISettingsPageView, AISubpage};
 use appearance_page::{AppearancePageAction, AppearanceSettingsPageView};
 use billing_and_usage_page::{BillingAndUsagePageEvent, BillingAndUsagePageView};
+use claude_profiles_page::ClaudeProfilesPageView;
 use code_page::CodeSubpage;
 use code_page::{CodeSettingsPageAction, CodeSettingsPageEvent};
 use environments_page::EnvironmentsPageView;
@@ -80,6 +81,7 @@ mod ai_page;
 mod appearance_page;
 mod billing_and_usage;
 mod billing_and_usage_page;
+pub mod claude_profiles_page;
 mod code_page;
 mod delete_environment_confirmation_dialog;
 mod directory_color_add_picker;
@@ -190,6 +192,9 @@ pub enum SettingsSection {
     #[default]
     Account,
     MCPServers,
+    /// Top-level settings page for managing Claude Code profiles (sandboxed
+    /// `.claude/` directories used by the `claude` CLI).
+    ClaudeProfiles,
     BillingAndUsage,
     Appearance,
     Features,
@@ -234,6 +239,7 @@ impl Display for SettingsSection {
             SettingsSection::Keybindings => write!(f, "Keyboard shortcuts"),
             SettingsSection::SharedBlocks => write!(f, "Shared blocks"),
             SettingsSection::MCPServers => write!(f, "MCP Servers"),
+            SettingsSection::ClaudeProfiles => write!(f, "Claude Profiles"),
             SettingsSection::WarpDrive => write!(f, "Warp Drive"),
             SettingsSection::WarpAgent => write!(f, "Warp Agent"),
             SettingsSection::AgentProfiles => write!(f, "Profiles"),
@@ -324,6 +330,7 @@ impl FromStr for SettingsSection {
             "Account" => Ok(Self::Account),
             "AI" => Ok(Self::AI),
             "MCP Servers" => Ok(Self::MCPServers),
+            "Claude Profiles" | "ClaudeProfiles" => Ok(Self::ClaudeProfiles),
             "Billing and usage" => Ok(Self::BillingAndUsage),
             "Appearance" => Ok(Self::Appearance),
             "Code" => Ok(Self::Code),
@@ -973,6 +980,7 @@ macro_rules! update_page {
             SettingsPageViewHandle::Code(handle) => $ctx.update_view(handle, $update),
             SettingsPageViewHandle::BillingAndUsage(handle) => $ctx.update_view(handle, $update),
             SettingsPageViewHandle::MCPServers(handle) => $ctx.update_view(handle, $update),
+            SettingsPageViewHandle::ClaudeProfiles(handle) => $ctx.update_view(handle, $update),
             SettingsPageViewHandle::WarpDrive(handle) => $ctx.update_view(handle, $update),
         }
     };
@@ -1133,6 +1141,9 @@ impl SettingsView {
             me.handle_mcp_servers_page_event(event, ctx);
         });
 
+        // Claude Profiles page
+        let claude_profiles_page_handle = ctx.add_typed_action_view(ClaudeProfilesPageView::new);
+
         let font_family = Appearance::as_ref(ctx).ui_font_family();
         let search_editor = ctx.add_typed_action_view(|ctx| {
             let options = SingleLineEditorOptions {
@@ -1179,6 +1190,7 @@ impl SettingsView {
 
         settings_pages.extend(vec![
             SettingsPage::new(mcp_servers_page_handle),
+            SettingsPage::new(claude_profiles_page_handle),
             SettingsPage::new(environments_page_handle.clone()),
             SettingsPage::new(privacy_page_handle),
             SettingsPage::new(about_page_handle),
@@ -1192,6 +1204,9 @@ impl SettingsView {
                 "Agents",
                 SettingsSection::ai_subpages().to_vec(),
             )),
+            // Claude profiles sit next to Agents because they configure the
+            // sandboxed `.claude/` directory that the `claude` CLI uses.
+            SettingsNavItem::Page(SettingsSection::ClaudeProfiles),
             SettingsNavItem::Page(SettingsSection::BillingAndUsage),
             SettingsNavItem::Umbrella(SettingsUmbrella::new(
                 "Code",
@@ -1964,6 +1979,7 @@ impl SettingsView {
             SettingsPageViewHandle::AI(v) => v.as_ref(app).should_render(app),
             SettingsPageViewHandle::CloudEnvironments(v) => v.as_ref(app).should_render(app),
             SettingsPageViewHandle::MCPServers(v) => v.as_ref(app).should_render(app),
+            SettingsPageViewHandle::ClaudeProfiles(v) => v.as_ref(app).should_render(app),
             SettingsPageViewHandle::Code(v) => v.as_ref(app).should_render(app),
             SettingsPageViewHandle::WarpDrive(v) => v.as_ref(app).should_render(app),
         }
@@ -2604,10 +2620,10 @@ impl TypedActionView for SettingsView {
             SettingsAction::Tab => self.input_tab(ctx),
             SettingsAction::Split(direction) => {
                 let event = match direction {
-                    Direction::Left => PaneEvent::SplitLeft(None),
-                    Direction::Right => PaneEvent::SplitRight(None),
-                    Direction::Up => PaneEvent::SplitUp(None),
-                    Direction::Down => PaneEvent::SplitDown(None),
+                    Direction::Left => PaneEvent::SplitLeft(None, None),
+                    Direction::Right => PaneEvent::SplitRight(None, None),
+                    Direction::Up => PaneEvent::SplitUp(None, None),
+                    Direction::Down => PaneEvent::SplitDown(None, None),
                 };
                 ctx.emit(SettingsViewEvent::Pane(event));
             }

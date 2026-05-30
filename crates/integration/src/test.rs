@@ -2055,7 +2055,7 @@ pub fn test_add_and_close_session() -> Builder {
                                     .as_any()
                                     .downcast_ref::<warp::terminal::local_tty::TerminalManager>()
                                     .expect("terminal pane at index 0 contains a local session")
-                                    .pid()
+                                    .current_pid()
                                     .expect("shell should be spawned")
                             })
                     });

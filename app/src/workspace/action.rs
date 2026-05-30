@@ -151,6 +151,9 @@ pub enum WorkspaceAction {
     AddTabWithShell {
         shell: AvailableShell,
         source: AddTabWithShellSource,
+        /// Optional Claude profile to inject env vars from when spawning the
+        /// shell. `None` keeps the existing default behavior.
+        claude_profile_id: Option<i32>,
     },
     AddGetStartedTab,
     AddAmbientAgentTab,
@@ -337,6 +340,9 @@ pub enum WorkspaceAction {
     AddWindow,
     AddWindowWithShell {
         shell: AvailableShell,
+        /// Optional Claude profile to inject env vars from when spawning the
+        /// shell in the new window. `None` keeps the existing default behavior.
+        claude_profile_id: Option<i32>,
     },
     /// Moves focus to the panel on the left
     FocusLeftPanel,

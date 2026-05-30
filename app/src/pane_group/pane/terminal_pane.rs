@@ -78,6 +78,10 @@ pub struct TerminalPane {
 
     pane_configuration: ModelHandle<PaneConfiguration>,
 
+    /// The Claude profile this session was launched under, if any. Surfaced to the status bar
+    /// for the active terminal pane.
+    claude_profile_id: Option<i32>,
+
     /// Defining `terminal_manager` before `view` means that `terminal_manager`
     /// gets dropped first (guaranteed by the language), which halts the event
     /// loop and avoids possible deadlocks during session cleanup. This is enforced
@@ -179,8 +183,23 @@ impl TerminalPane {
             model_event_sender,
             uuid,
             pane_configuration,
+            claude_profile_id: None,
             view,
         }
+    }
+
+    /// Sets the Claude profile this session was launched under, returning `self` for chaining.
+    pub(in crate::pane_group) fn with_claude_profile_id(
+        mut self,
+        claude_profile_id: Option<i32>,
+    ) -> Self {
+        self.claude_profile_id = claude_profile_id;
+        self
+    }
+
+    /// The Claude profile this session was launched under, if any.
+    pub fn claude_profile_id(&self) -> Option<i32> {
+        self.claude_profile_id
     }
 
     /// The [`PaneView<TerminalView>`] for this pane.
@@ -937,6 +956,7 @@ fn handle_terminal_view_event(
                     Direction::Right,
                     pane_id,
                     None, /*chosen_shell*/
+                    None, /*claude_profile_id*/
                     ctx,
                 );
 

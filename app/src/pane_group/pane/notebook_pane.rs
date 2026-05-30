@@ -1,4 +1,5 @@
 use anyhow::Context;
+use std::collections::HashMap;
 use std::sync::Arc;
 use url::Url;
 
@@ -194,6 +195,7 @@ pub(super) fn subscribe_to_link_model(
                 Some(pane_id),
                 None, /* chosen_shell */
                 Some(path.clone()),
+                HashMap::new(),
                 None,
                 DefaultSessionModeBehavior::Apply,
                 ctx,

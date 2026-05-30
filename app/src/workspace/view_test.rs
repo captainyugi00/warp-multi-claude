@@ -228,6 +228,7 @@ fn mock_workspace(app: &mut App) -> ViewHandle<Workspace> {
             NewWorkspaceSource::Empty {
                 previous_active_window: active_window_id,
                 shell: None,
+                claude_profile_id: None,
             },
             ctx,
         )
@@ -555,6 +556,7 @@ fn mock_workspace_with_shared_session(app: &mut App) -> ViewHandle<Workspace> {
             NewWorkspaceSource::Empty {
                 previous_active_window: None,
                 shell: None,
+                claude_profile_id: None,
             },
             ctx,
         )

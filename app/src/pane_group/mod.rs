@@ -19,6 +19,7 @@ use crate::ai::restored_conversations::RestoredAgentConversations;
 use crate::auth::auth_manager::AuthManager;
 use crate::auth::auth_view_modal::AuthViewVariant;
 use crate::auth::AuthStateProvider;
+use crate::claude_profiles::ClaudeProfilesManager;
 use crate::cloud_object::Space;
 #[cfg(feature = "local_fs")]
 use crate::code::editor_management::CodeSource;
@@ -239,6 +240,25 @@ fn get_minimum_pane_size(app: &AppContext) -> f32 {
     } else {
         MINIMUM_PANE_SIZE
     }
+}
+
+/// Resolve a [`ClaudeProfile`](crate::claude_profiles::ClaudeProfile) id to its
+/// env-var map via the singleton [`ClaudeProfilesManager`]. Returns an empty
+/// map if `claude_profile_id` is `None` or the profile no longer exists.
+fn pane_group_claude_profile_env_vars(
+    claude_profile_id: Option<i32>,
+    ctx: &AppContext,
+) -> HashMap<OsString, OsString> {
+    let Some(profile_id) = claude_profile_id else {
+        return HashMap::new();
+    };
+    let Some(profile) = ClaudeProfilesManager::as_ref(ctx).get_by_id(profile_id) else {
+        log::warn!(
+            "Claude profile {profile_id} not found while building env vars for split pane; falling back to no extra env"
+        );
+        return HashMap::new();
+    };
+    crate::claude_profiles::env::build_env_vars(&profile)
 }
 
 /// Resolves a tab config `shell` value (e.g. `"pwsh"` or
@@ -786,6 +806,17 @@ pub struct NewTerminalOptions {
     pub is_shared_session_creator: IsSharedSessionCreator,
     /// The AI conversation to restore when the terminal is created.
     pub conversation_restoration: Option<ConversationRestorationInNewPaneType>,
+    /// The Claude profile this session was launched under, if any.
+    pub claude_profile_id: Option<i32>,
+}
+
+/// Per-tab info for the active terminal pane, surfaced to the status bar.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ActivePaneAnalyticsInfo {
+    /// The Claude profile the active pane was launched under, if any.
+    pub claude_profile_id: Option<i32>,
+    /// The OS process id of the active pane's shell, if it has spawned.
+    pub pid: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3480,6 +3511,7 @@ impl PaneGroup {
         pane_history: &mut Vec<PaneId>,
         ctx: &mut ViewContext<Self>,
     ) -> (PaneData, InitialFocus) {
+        let claude_profile_id = options.claude_profile_id;
         let (view, terminal_manager) = PaneGroup::create_session(
             options.initial_directory,
             options.env_vars,
@@ -3502,7 +3534,8 @@ impl PaneGroup {
             view,
             model_event_sender,
             ctx,
-        );
+        )
+        .with_claude_profile_id(claude_profile_id);
         let terminal_pane_id = pane_data.terminal_pane_id();
         let pane_id = terminal_pane_id.into();
         pane_contents.insert(pane_id, Box::new(pane_data));
@@ -3994,6 +4027,7 @@ impl PaneGroup {
             Some(self.focused_pane_id(ctx)),
             self.active_session_id(ctx),
             chosen_shell,
+            HashMap::new(),
             None, /* conversation_restoration */
             DefaultSessionModeBehavior::Ignore,
             ctx,
@@ -4008,17 +4042,19 @@ impl PaneGroup {
         direction: Direction,
         base_pane_id: PaneId,
         chosen_shell: Option<AvailableShell>,
+        claude_profile_id: Option<i32>,
         ctx: &mut ViewContext<Self>,
     ) -> TerminalPaneId {
         let base_session_id = base_pane_id
             .as_terminal_pane_id()
             .or(self.active_session_id(ctx));
-        let new_pane_id = self.add_session(
+        let new_pane_id = self.add_session_with_claude_profile(
             direction,
             Some(base_pane_id),
             base_session_id,
             chosen_shell,
             None, /* conversation_restoration */
+            claude_profile_id,
             ctx,
         );
         ctx.emit(Event::AppStateChanged);
@@ -4854,17 +4890,41 @@ impl PaneGroup {
             // pane like a notebook. Once it's possible to open the same notebook more than once,
             // we may revisit this so that splitting from a terminal pane starts a new session, but
             // splitting from a notebook pane reopens the notebook side-by-side.
-            PaneEvent::SplitLeft(chosen_shell) => {
-                self.insert_terminal_pane(Direction::Left, pane_id, chosen_shell.clone(), ctx);
+            PaneEvent::SplitLeft(chosen_shell, claude_profile_id) => {
+                self.insert_terminal_pane(
+                    Direction::Left,
+                    pane_id,
+                    chosen_shell.clone(),
+                    *claude_profile_id,
+                    ctx,
+                );
             }
-            PaneEvent::SplitRight(chosen_shell) => {
-                self.insert_terminal_pane(Direction::Right, pane_id, chosen_shell.clone(), ctx);
+            PaneEvent::SplitRight(chosen_shell, claude_profile_id) => {
+                self.insert_terminal_pane(
+                    Direction::Right,
+                    pane_id,
+                    chosen_shell.clone(),
+                    *claude_profile_id,
+                    ctx,
+                );
             }
-            PaneEvent::SplitUp(chosen_shell) => {
-                self.insert_terminal_pane(Direction::Up, pane_id, chosen_shell.clone(), ctx);
+            PaneEvent::SplitUp(chosen_shell, claude_profile_id) => {
+                self.insert_terminal_pane(
+                    Direction::Up,
+                    pane_id,
+                    chosen_shell.clone(),
+                    *claude_profile_id,
+                    ctx,
+                );
             }
-            PaneEvent::SplitDown(chosen_shell) => {
-                self.insert_terminal_pane(Direction::Down, pane_id, chosen_shell.clone(), ctx);
+            PaneEvent::SplitDown(chosen_shell, claude_profile_id) => {
+                self.insert_terminal_pane(
+                    Direction::Down,
+                    pane_id,
+                    chosen_shell.clone(),
+                    *claude_profile_id,
+                    ctx,
+                );
             }
             PaneEvent::ToggleMaximized => {
                 // The toggled pane might not be the active pane -- focus it first.
@@ -5923,6 +5983,34 @@ impl PaneGroup {
             base_pane_id_for_split,
             base_pane_id_for_context,
             chosen_shell,
+            HashMap::new(),
+            conversation_restoration,
+            DefaultSessionModeBehavior::Apply,
+            ctx,
+        )
+    }
+
+    /// Like [`Self::add_session`], but also injects the env vars derived from
+    /// the given Claude profile (if any) so the new shell process can find
+    /// its sandboxed `~/.claude/` directory.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_session_with_claude_profile(
+        &mut self,
+        direction: Direction,
+        base_pane_id_for_split: Option<PaneId>,
+        base_pane_id_for_context: Option<TerminalPaneId>,
+        chosen_shell: Option<AvailableShell>,
+        conversation_restoration: Option<ConversationRestorationInNewPaneType>,
+        claude_profile_id: Option<i32>,
+        ctx: &mut ViewContext<Self>,
+    ) -> TerminalPaneId {
+        let env_vars = pane_group_claude_profile_env_vars(claude_profile_id, ctx);
+        self.add_session_with_default_session_mode_behavior(
+            direction,
+            base_pane_id_for_split,
+            base_pane_id_for_context,
+            chosen_shell,
+            env_vars,
             conversation_restoration,
             DefaultSessionModeBehavior::Apply,
             ctx,
@@ -5936,6 +6024,7 @@ impl PaneGroup {
         base_pane_id_for_split: Option<PaneId>,
         base_pane_id_for_context: Option<TerminalPaneId>,
         chosen_shell: Option<AvailableShell>,
+        env_vars: HashMap<OsString, OsString>,
         conversation_restoration: Option<ConversationRestorationInNewPaneType>,
         default_session_mode_behavior: DefaultSessionModeBehavior,
         ctx: &mut ViewContext<Self>,
@@ -5969,6 +6058,7 @@ impl PaneGroup {
             base_pane_id_for_split,
             chosen_shell,
             startup_directory,
+            env_vars,
             conversation_restoration,
             default_session_mode_behavior,
             ctx,
@@ -6028,6 +6118,7 @@ impl PaneGroup {
         base_pane_id: Option<PaneId>,
         chosen_shell: Option<AvailableShell>,
         startup_directory: Option<PathBuf>,
+        env_vars: HashMap<OsString, OsString>,
         conversation_restoration: Option<ConversationRestorationInNewPaneType>,
         default_session_mode_behavior: DefaultSessionModeBehavior,
         ctx: &mut ViewContext<Self>,
@@ -6040,7 +6131,7 @@ impl PaneGroup {
 
         let (pane_data, view) = self.create_terminal_pane_data(
             startup_directory,
-            HashMap::new(),
+            env_vars,
             chosen_shell,
             conversation_restoration,
             ctx,
@@ -6411,6 +6502,22 @@ impl PaneGroup {
     /// focused pane, if a non-terminal pane is focused.
     pub fn active_session_view(&self, ctx: &AppContext) -> Option<ViewHandle<TerminalView>> {
         self.terminal_view_from_pane_id(self.active_session_id(ctx)?, ctx)
+    }
+
+    /// Per-tab info for the active terminal pane, for display in the status bar. Returns the
+    /// default (all `None`) when there is no active terminal pane.
+    pub fn active_pane_analytics_info(&self, ctx: &AppContext) -> ActivePaneAnalyticsInfo {
+        let Some(active_session_id) = self.active_session_id(ctx) else {
+            return ActivePaneAnalyticsInfo::default();
+        };
+        let Some(terminal_pane) = self.terminal_session_by_id(active_session_id) else {
+            return ActivePaneAnalyticsInfo::default();
+        };
+        let pid = terminal_pane.terminal_manager(ctx).as_ref(ctx).pid();
+        ActivePaneAnalyticsInfo {
+            claude_profile_id: terminal_pane.claude_profile_id(),
+            pid,
+        }
     }
 
     /// The terminal view backing the _focused_ terminal session. This will be the same
@@ -6866,6 +6973,7 @@ impl PaneGroup {
             None,
             self.focused_pane_id(ctx).as_terminal_pane_id(),
             None, /* chosen_shell */
+            HashMap::new(),
             None, /* conversation_restoration */
             DefaultSessionModeBehavior::Ignore,
             ctx,

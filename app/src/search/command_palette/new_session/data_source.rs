@@ -1,6 +1,7 @@
-use super::new_session_option::{Direction, NewSessionConfig};
+use super::new_session_option::{ClaudeProfileRef, Direction, NewSessionConfig};
 use super::new_session_option::{NewSessionOption, NewSessionOptionId};
 use super::search_item::SearchItem;
+use crate::claude_profiles::ClaudeProfilesManager;
 use crate::search::data_source::DataSourceSearchError;
 use crate::search::{
     binding_source::BindingSource,
@@ -51,6 +52,10 @@ impl AllowedSessionKinds {
 pub struct NewSessionDataSource {
     searcher: Box<dyn NewSessionSearcher>,
     allowed: AllowedSessionKinds,
+    /// Keep a handle to the binding source so we can re-derive the entries
+    /// when the Claude profile list changes (without waiting for another
+    /// binding-source event).
+    binding_source: ModelHandle<BindingSource>,
 }
 
 impl NewSessionDataSource {
@@ -70,9 +75,12 @@ impl NewSessionDataSource {
 
     fn new_fuzzy(binding_source: ModelHandle<BindingSource>, ctx: &mut ModelContext<Self>) -> Self {
         ctx.observe(&binding_source, Self::on_binding_source_changed);
+        let claude_profiles = ClaudeProfilesManager::handle(ctx);
+        ctx.observe(&claude_profiles, Self::on_claude_profiles_changed);
         Self {
             searcher: Box::new(FuzzyNewSessionSearcher::default()),
             allowed: Default::default(),
+            binding_source,
         }
     }
 
@@ -82,11 +90,14 @@ impl NewSessionDataSource {
         ctx: &mut ModelContext<Self>,
     ) -> Self {
         ctx.observe(&binding_source, Self::on_binding_source_changed);
+        let claude_profiles = ClaudeProfilesManager::handle(ctx);
+        ctx.observe(&claude_profiles, Self::on_claude_profiles_changed);
         Self {
             searcher: Box::new(full_text_searcher::FullTextNewSessionSearcher::new(
                 ctx.background_executor(),
             )),
             allowed: Default::default(),
+            binding_source,
         }
     }
 
@@ -111,7 +122,34 @@ impl NewSessionDataSource {
             } => (*window_id, *view_id),
         };
 
-        let shell_id_to_options = self.searcher.bindings_mut();
+        let mut has_tabs = false;
+        let mut has_panes = false;
+        for lens in ctx.key_bindings_for_view(window_id, view_id) {
+            match lens.name {
+                "workspace:new_tab" => has_tabs = true,
+                "pane_group:add_down" => has_panes = true,
+                _ => (),
+            }
+        }
+
+        self.rebuild_options(has_tabs, has_panes, ctx);
+    }
+
+    fn on_claude_profiles_changed(
+        &mut self,
+        _source: ModelHandle<ClaudeProfilesManager>,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        if !FeatureFlag::ShellSelector.is_enabled() {
+            return;
+        }
+
+        let (window_id, view_id) = match self.binding_source.as_ref(ctx) {
+            BindingSource::None => return,
+            BindingSource::View {
+                window_id, view_id, ..
+            } => (*window_id, *view_id),
+        };
 
         let mut has_tabs = false;
         let mut has_panes = false;
@@ -123,47 +161,94 @@ impl NewSessionDataSource {
             }
         }
 
+        self.rebuild_options(has_tabs, has_panes, ctx);
+    }
+
+    fn rebuild_options(&mut self, has_tabs: bool, has_panes: bool, ctx: &mut ModelContext<Self>) {
+        let profiles: Vec<ClaudeProfileRef> = ClaudeProfilesManager::as_ref(ctx)
+            .list()
+            .into_iter()
+            .map(|p| ClaudeProfileRef {
+                id: p.id,
+                name: p.name.clone(),
+            })
+            .collect();
+
+        let shell_id_to_options = self.searcher.bindings_mut();
         shell_id_to_options.clear();
 
         for shell in AvailableShells::as_ref(ctx).get_available_shells() {
             let Some(id_str) = shell.id() else { continue };
 
             if self.allowed.windows {
-                let id = NewSessionOptionId::new(format!("new_window:{id_str}"));
-                let new_option = Arc::new(NewSessionOption::new(
-                    id.clone(),
-                    NewSessionConfig::NewWindow(shell.clone()),
-                ));
-                shell_id_to_options.insert(id, new_option);
+                Self::insert_option_with_profiles(
+                    shell_id_to_options,
+                    id_str,
+                    "new_window",
+                    &profiles,
+                    |profile| NewSessionConfig::NewWindow(shell.clone(), profile),
+                );
             }
 
             if self.allowed.tabs && has_tabs {
-                let id = NewSessionOptionId::new(format!("new_tab:{id_str}"));
-                let new_option = Arc::new(NewSessionOption::new(
-                    id.clone(),
-                    NewSessionConfig::NewTab(shell.clone()),
-                ));
-                shell_id_to_options.insert(id, new_option);
+                Self::insert_option_with_profiles(
+                    shell_id_to_options,
+                    id_str,
+                    "new_tab",
+                    &profiles,
+                    |profile| NewSessionConfig::NewTab(shell.clone(), profile),
+                );
             }
 
             if self.allowed.panes && has_panes {
-                for (id_str, direction) in [
-                    (format!("split_down:{id_str}"), Direction::Down),
-                    (format!("split_right:{id_str}"), Direction::Right),
-                    (format!("split_up:{id_str}"), Direction::Up),
-                    (format!("split_left:{id_str}"), Direction::Left),
+                for (split_kind, direction) in [
+                    ("split_down", Direction::Down),
+                    ("split_right", Direction::Right),
+                    ("split_up", Direction::Up),
+                    ("split_left", Direction::Left),
                 ] {
-                    let id = NewSessionOptionId::new(id_str);
-                    let new_option = Arc::new(NewSessionOption::new(
-                        id.clone(),
-                        NewSessionConfig::Split(direction, shell.clone()),
-                    ));
-                    shell_id_to_options.insert(id, new_option);
+                    let shell_clone = shell.clone();
+                    Self::insert_option_with_profiles(
+                        shell_id_to_options,
+                        id_str,
+                        split_kind,
+                        &profiles,
+                        move |profile| {
+                            NewSessionConfig::Split(direction, shell_clone.clone(), profile)
+                        },
+                    );
                 }
             }
         }
 
         self.searcher.build_index();
+    }
+
+    fn insert_option_with_profiles<F>(
+        shell_id_to_options: &mut HashMap<NewSessionOptionId, Arc<NewSessionOption>>,
+        id_str: &str,
+        kind: &str,
+        profiles: &[ClaudeProfileRef],
+        config_builder: F,
+    ) where
+        F: Fn(Option<ClaudeProfileRef>) -> NewSessionConfig,
+    {
+        let default_id = NewSessionOptionId::new(format!("{kind}:{id_str}"));
+        let default_option = Arc::new(NewSessionOption::new(
+            default_id.clone(),
+            config_builder(None),
+        ));
+        shell_id_to_options.insert(default_id, default_option);
+
+        for profile in profiles {
+            let profile_id = profile.id;
+            let id = NewSessionOptionId::new(format!("{kind}:{id_str}:profile_{profile_id}"));
+            let option = Arc::new(NewSessionOption::new(
+                id.clone(),
+                config_builder(Some(profile.clone())),
+            ));
+            shell_id_to_options.insert(id, option);
+        }
     }
 
     pub fn query_result(

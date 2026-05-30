@@ -790,6 +790,7 @@ fn open_from_restored(arg: &OpenFromRestoredArg, ctx: &mut AppContext) {
                         NewWorkspaceSource::Empty {
                             previous_active_window: None,
                             shell: None,
+                            claude_profile_id: None,
                         },
                         ctx,
                     );
@@ -1115,11 +1116,23 @@ pub(crate) fn open_new_window_get_handles(
     shell: Option<AvailableShell>,
     ctx: &mut AppContext,
 ) -> (WindowId, ViewHandle<RootView>) {
+    open_new_window_with_claude_profile(shell, None, ctx)
+}
+
+/// Like [`open_new_window_get_handles`], but lets callers tag the new
+/// window's initial session with a Claude profile so its env vars get
+/// injected into the spawned shell.
+pub(crate) fn open_new_window_with_claude_profile(
+    shell: Option<AvailableShell>,
+    claude_profile_id: Option<i32>,
+    ctx: &mut AppContext,
+) -> (WindowId, ViewHandle<RootView>) {
     let active_window_id = ctx.windows().active_window();
     open_new_with_workspace_source(
         NewWorkspaceSource::Empty {
             previous_active_window: active_window_id,
             shell,
+            claude_profile_id,
         },
         ctx,
     )
@@ -1130,9 +1143,21 @@ fn open_new(_: &(), ctx: &mut AppContext) {
     open_new_window_get_handles(None, ctx);
 }
 
-/// Opens a new window with a specific shell
-fn open_new_with_shell(shell: &Option<AvailableShell>, ctx: &mut AppContext) {
-    open_new_window_get_handles(shell.to_owned(), ctx);
+/// Argument payload for the `root_view:open_new_with_shell` global action.
+///
+/// Carries both the shell to spawn and an optional Claude profile id so the
+/// new window's initial terminal session gets the right `CLAUDE_CONFIG_DIR`
+/// (and any extra profile env vars) injected.
+#[derive(Clone, Debug, Default)]
+pub struct OpenNewWithShellArg {
+    pub shell: Option<AvailableShell>,
+    pub claude_profile_id: Option<i32>,
+}
+
+/// Opens a new window with a specific shell, optionally tagged with a Claude
+/// profile that the initial session should run under.
+fn open_new_with_shell(arg: &OpenNewWithShellArg, ctx: &mut AppContext) {
+    open_new_window_with_claude_profile(arg.shell.clone(), arg.claude_profile_id, ctx);
 }
 
 /// Global action that performs a few steps:
@@ -1380,6 +1405,7 @@ fn toggle_quake_mode_window(global_resource_handles: &GlobalResourceHandles, ctx
                         NewWorkspaceSource::Empty {
                             previous_active_window: active_window_id,
                             shell: None,
+                            claude_profile_id: None,
                         },
                         ctx,
                     );
@@ -1477,6 +1503,9 @@ pub enum NewWorkspaceSource {
     Empty {
         previous_active_window: Option<WindowId>,
         shell: Option<AvailableShell>,
+        /// Optional Claude profile to inject env vars from when the empty
+        /// workspace spawns its initial terminal session.
+        claude_profile_id: Option<i32>,
     },
     FromTemplate {
         window_template: launch_config::WindowTemplate,
@@ -3574,6 +3603,7 @@ impl AuthOnboardingState {
                 let workspace_setting = NewWorkspaceSource::Empty {
                     previous_active_window: None,
                     shell: None,
+                    claude_profile_id: None,
                 };
                 let workspace_args = WorkspaceArgs {
                     global_resource_handles,

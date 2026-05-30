@@ -15921,28 +15921,28 @@ impl TerminalView {
         if ContextFlag::CreateNewSession.is_enabled() {
             items.extend(vec![
                 MenuItemFields::new("Split pane right")
-                    .with_on_select_action(TerminalAction::SplitRight(shell.clone()))
+                    .with_on_select_action(TerminalAction::SplitRight(shell.clone(), None))
                     .with_key_shortcut_label(keybinding_name_to_display_string(
                         "pane_group:add_right",
                         ctx,
                     ))
                     .into_item(),
                 MenuItemFields::new("Split pane left")
-                    .with_on_select_action(TerminalAction::SplitLeft(shell.clone()))
+                    .with_on_select_action(TerminalAction::SplitLeft(shell.clone(), None))
                     .with_key_shortcut_label(keybinding_name_to_display_string(
                         "pane_group:add_left",
                         ctx,
                     ))
                     .into_item(),
                 MenuItemFields::new("Split pane down")
-                    .with_on_select_action(TerminalAction::SplitDown(shell.clone()))
+                    .with_on_select_action(TerminalAction::SplitDown(shell.clone(), None))
                     .with_key_shortcut_label(keybinding_name_to_display_string(
                         "pane_group:add_down",
                         ctx,
                     ))
                     .into_item(),
                 MenuItemFields::new("Split pane up")
-                    .with_on_select_action(TerminalAction::SplitUp(shell))
+                    .with_on_select_action(TerminalAction::SplitUp(shell, None))
                     .with_key_shortcut_label(keybinding_name_to_display_string(
                         "pane_group:add_up",
                         ctx,
@@ -24730,10 +24730,10 @@ impl TypedActionView for TerminalView {
             | End
             | KeyboardSelectText(_)
             | ContextMenu(_)
-            | SplitRight(_)
-            | SplitLeft(_)
-            | SplitDown(_)
-            | SplitUp(_)
+            | SplitRight(_, _)
+            | SplitLeft(_, _)
+            | SplitDown(_, _)
+            | SplitUp(_, _)
             | OpenGridLink(_)
             | OpenRichContentLink(_)
             | ToggleGridSecret { .. }
@@ -25110,18 +25110,19 @@ impl TypedActionView for TerminalView {
             ClearSelectionsWhenShellMode => self.clear_selections_when_shell_mode(ctx),
             ContextMenu(context_action) => self.context_menu_action(context_action, ctx),
             Close => ctx.emit(Event::CloseRequested),
-            SplitRight(chosen_shell) => {
-                ctx.emit(Event::Pane(PaneEvent::SplitRight(chosen_shell.to_owned())))
-            }
-            SplitLeft(chosen_shell) => {
-                ctx.emit(Event::Pane(PaneEvent::SplitLeft(chosen_shell.to_owned())))
-            }
-            SplitDown(chosen_shell) => {
-                ctx.emit(Event::Pane(PaneEvent::SplitDown(chosen_shell.to_owned())))
-            }
-            SplitUp(chosen_shell) => {
-                ctx.emit(Event::Pane(PaneEvent::SplitUp(chosen_shell.to_owned())))
-            }
+            SplitRight(chosen_shell, claude_profile_id) => ctx.emit(Event::Pane(
+                PaneEvent::SplitRight(chosen_shell.to_owned(), *claude_profile_id),
+            )),
+            SplitLeft(chosen_shell, claude_profile_id) => ctx.emit(Event::Pane(
+                PaneEvent::SplitLeft(chosen_shell.to_owned(), *claude_profile_id),
+            )),
+            SplitDown(chosen_shell, claude_profile_id) => ctx.emit(Event::Pane(
+                PaneEvent::SplitDown(chosen_shell.to_owned(), *claude_profile_id),
+            )),
+            SplitUp(chosen_shell, claude_profile_id) => ctx.emit(Event::Pane(PaneEvent::SplitUp(
+                chosen_shell.to_owned(),
+                *claude_profile_id,
+            ))),
             ToggleMaximizePane => ctx.emit(Event::Pane(PaneEvent::ToggleMaximized)),
             PromptContextMenu {
                 position_offset_from_prompt,

@@ -209,10 +209,15 @@ pub enum TerminalAction {
     ClearSelectionsWhenShellMode,
     Close,
     ToggleMaximizePane,
-    SplitRight(Option<AvailableShell>),
-    SplitLeft(Option<AvailableShell>),
-    SplitDown(Option<AvailableShell>),
-    SplitUp(Option<AvailableShell>),
+    /// Split the active pane to the right. The optional `i32` is a Claude
+    /// profile id whose env vars should be injected into the new pane's shell.
+    SplitRight(Option<AvailableShell>, Option<i32>),
+    /// Split the active pane to the left. See [`Self::SplitRight`].
+    SplitLeft(Option<AvailableShell>, Option<i32>),
+    /// Split the active pane downward. See [`Self::SplitRight`].
+    SplitDown(Option<AvailableShell>, Option<i32>),
+    /// Split the active pane upward. See [`Self::SplitRight`].
+    SplitUp(Option<AvailableShell>, Option<i32>),
     /// The context menu that's used for the prompt directly above input editor
     PromptContextMenu {
         position_offset_from_prompt: Vector2F,
@@ -560,10 +565,10 @@ impl fmt::Debug for TerminalAction {
                 f.write_str("ClearSelectionsWhenShellMode(TerminalAction)")
             }
             Close => f.write_str("Close"),
-            SplitRight(_) => f.write_str("SplitRight"),
-            SplitLeft(_) => f.write_str("SplitLeft"),
-            SplitDown(_) => f.write_str("SplitDown"),
-            SplitUp(_) => f.write_str("SplitUp"),
+            SplitRight(_, _) => f.write_str("SplitRight"),
+            SplitLeft(_, _) => f.write_str("SplitLeft"),
+            SplitDown(_, _) => f.write_str("SplitDown"),
+            SplitUp(_, _) => f.write_str("SplitUp"),
             ToggleMaximizePane => f.write_str("ToggleMaximizeActivePane"),
             PromptContextMenu {
                 position_offset_from_prompt,

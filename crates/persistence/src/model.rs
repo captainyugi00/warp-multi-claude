@@ -9,9 +9,9 @@ use warp_multi_agent_api::{self as api, response_event::stream_finished};
 
 use super::schema::{
     active_mcp_servers, agent_conversations, agent_tasks, ai_document_panes, ai_memory_panes,
-    ambient_agent_panes, app, blocks, cloud_objects_refreshes, code_pane_tabs, code_panes,
-    code_review_panes, commands, current_user_information, env_var_collection_panes, folders,
-    generic_string_objects, ignored_suggestions, mcp_environment_variables,
+    ambient_agent_panes, app, blocks, claude_profiles, cloud_objects_refreshes, code_pane_tabs,
+    code_panes, code_review_panes, commands, current_user_information, env_var_collection_panes,
+    folders, generic_string_objects, ignored_suggestions, mcp_environment_variables,
     mcp_server_installations, mcp_server_panes, notebook_panes, notebooks, object_actions,
     object_metadata, object_permissions, pane_branches, pane_leaves, pane_nodes, panels,
     project_rules, projects, server_experiments, settings_panes, tabs, team_members, team_settings,
@@ -872,6 +872,35 @@ pub struct CurrentUserInformation {
 pub struct MCPEnvironmentVariables {
     pub mcp_server_uuid: Vec<u8>,
     pub environment_variables: String,
+}
+
+/// A user-defined Claude Code profile that scopes the `claude` CLI to its own
+/// sandbox directory (via `CLAUDE_CONFIG_DIR`). Sessions, projects, and history
+/// remain shared with the real `~/.claude/` via filesystem links so they are
+/// reachable across profiles.
+#[derive(Debug, Clone, Queryable, AsChangeset, Identifiable)]
+#[diesel(table_name = claude_profiles)]
+#[diesel(primary_key(id))]
+pub struct ClaudeProfile {
+    pub id: i32,
+    pub name: String,
+    pub sandbox_dir: String,
+    /// JSON-encoded array of relative paths under `.claude/` that should be linked
+    /// back to the real `~/.claude/` (so they're shared across profiles).
+    pub shared_paths: String,
+    /// JSON-encoded `{key: value}` of additional env vars to set when launching.
+    pub extra_env_vars: String,
+    pub created_at: NaiveDateTime,
+    pub updated_at: NaiveDateTime,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = claude_profiles)]
+pub struct NewClaudeProfile {
+    pub name: String,
+    pub sandbox_dir: String,
+    pub shared_paths: String,
+    pub extra_env_vars: String,
 }
 
 #[derive(Debug, Insertable, Queryable)]

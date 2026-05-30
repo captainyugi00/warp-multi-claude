@@ -203,6 +203,10 @@ pub fn establish_ro_connection(database_url: &str) -> Result<SqliteConnection> {
     establish_connection(database_url, true)
 }
 
+pub fn establish_rw_connection(database_url: &str) -> Result<SqliteConnection> {
+    establish_connection(database_url, false)
+}
+
 fn establish_connection(database_url: &str, read_only: bool) -> Result<SqliteConnection> {
     let full_database_url = if read_only {
         &format!("file:{database_url}?mode=ro")

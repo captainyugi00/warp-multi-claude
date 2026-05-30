@@ -106,6 +106,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    claude_profiles (id) {
+        id -> Integer,
+        name -> Text,
+        sandbox_dir -> Text,
+        shared_paths -> Text,
+        extra_env_vars -> Text,
+        created_at -> Timestamp,
+        updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     cloud_objects_refreshes (id) {
         id -> Integer,
         time_of_next_refresh -> Timestamp,

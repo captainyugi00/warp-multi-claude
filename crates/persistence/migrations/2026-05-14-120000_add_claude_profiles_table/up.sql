@@ -1,0 +1,9 @@
+CREATE TABLE claude_profiles (
+    id INTEGER NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    sandbox_dir TEXT NOT NULL,
+    shared_paths TEXT NOT NULL,
+    extra_env_vars TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

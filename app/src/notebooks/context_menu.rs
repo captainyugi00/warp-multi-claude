@@ -160,7 +160,7 @@ where
             items.extend([
                 MenuItemFields::new("Split pane right")
                     .with_on_select_action(V::Action::from(ContextMenuAction::EmitPaneEvent(
-                        PaneEvent::SplitRight(None),
+                        PaneEvent::SplitRight(None, None),
                     )))
                     .with_key_shortcut_label(keybinding_name_to_display_string(
                         "pane_group:add_right",
@@ -169,7 +169,7 @@ where
                     .into_item(),
                 MenuItemFields::new("Split pane left")
                     .with_on_select_action(V::Action::from(ContextMenuAction::EmitPaneEvent(
-                        PaneEvent::SplitLeft(None),
+                        PaneEvent::SplitLeft(None, None),
                     )))
                     .with_key_shortcut_label(keybinding_name_to_display_string(
                         "pane_group:add_left",
@@ -178,7 +178,7 @@ where
                     .into_item(),
                 MenuItemFields::new("Split pane down")
                     .with_on_select_action(V::Action::from(ContextMenuAction::EmitPaneEvent(
-                        PaneEvent::SplitDown(None),
+                        PaneEvent::SplitDown(None, None),
                     )))
                     .with_key_shortcut_label(keybinding_name_to_display_string(
                         "pane_group:add_down",
@@ -187,7 +187,7 @@ where
                     .into_item(),
                 MenuItemFields::new("Split pane up")
                     .with_on_select_action(V::Action::from(ContextMenuAction::EmitPaneEvent(
-                        PaneEvent::SplitUp(None),
+                        PaneEvent::SplitUp(None, None),
                     )))
                     .with_key_shortcut_label(keybinding_name_to_display_string(
                         "pane_group:add_up",

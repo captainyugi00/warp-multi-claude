@@ -1,6 +1,7 @@
 use crate::ai::agent::conversation::ConversationStatus;
 use crate::ai::conversation_status_ui::{render_status_element, STATUS_ELEMENT_PADDING};
 use crate::appearance::Appearance;
+use crate::claude_profiles::ClaudeProfilesManager;
 /// Tab module contains structures related to Tabs (such as TabData or TabComponent) that simplify
 /// the rendering and management of tabs in general.
 use crate::editor::EditorView;
@@ -68,6 +69,9 @@ const WARP_2_HOVERED_TAB_COLOR_OPACITY: Opacity = 50;
 const TAB_CLOSE_BUTTON_OPACITY: Opacity = 60;
 const TAB_CLOSE_BUTTON_WIDTH: f32 = 20.0;
 const MAX_TOOLTIP_LENGTH: usize = 80;
+/// Max characters of a Claude profile name shown in the per-tab badge before
+/// it's truncated with an ellipsis, so the badge stays compact.
+const MAX_TAB_PROFILE_BADGE_LENGTH: usize = 10;
 
 const TAB_INDICATOR_SYNCED_COLOR: u32 = 0x4A93FFFF;
 
@@ -709,6 +713,10 @@ pub struct TabComponent<'a> {
     tooltip_git_branch: Option<String>,
     is_drag_target: bool,
     background_opacity: u8,
+    /// Name of the Claude profile the active terminal pane runs under, if any.
+    /// Drives the small accent pill rendered next to the tab title so users
+    /// can tell at a glance which Claude account a tab is using.
+    claude_profile_name: Option<String>,
     /// Set to `true` when this `TabComponent` is being rendered inside the
     /// floating chip overlay used during a cross-window tab drag. In that
     /// mode `build()` skips the outer `SavePosition`, `Draggable`, and
@@ -856,6 +864,16 @@ impl<'a> TabComponent<'a> {
             .background_opacity
             .effective_opacity(window_id, ctx)
             .clamp(20, 100);
+        let claude_profile_name = tab
+            .pane_group
+            .as_ref(ctx)
+            .active_pane_analytics_info(ctx)
+            .claude_profile_id
+            .and_then(|id| {
+                ClaudeProfilesManager::as_ref(ctx)
+                    .get_by_id(id)
+                    .map(|profile| profile.name.clone())
+            });
         Self {
             tab: tab.clone(),
             tab_bar,
@@ -873,6 +891,7 @@ impl<'a> TabComponent<'a> {
             tooltip_git_branch,
             is_drag_target,
             background_opacity,
+            claude_profile_name,
             for_drag_ghost: false,
         }
     }
@@ -1302,6 +1321,33 @@ impl<'a> TabComponent<'a> {
         })
     }
 
+    /// Renders a compact accent pill showing which Claude profile the active
+    /// pane runs under, sitting immediately after the title. `None` when the
+    /// pane has no profile. Long names are truncated so the pill doesn't bloat
+    /// the tab width.
+    fn render_claude_profile_badge(&self) -> Option<Box<dyn Element>> {
+        let name = self.claude_profile_name.as_deref()?;
+        let theme = self.appearance.theme();
+        let label = truncate_from_end(name, MAX_TAB_PROFILE_BADGE_LENGTH);
+        let badge = Text::new_inline(
+            label,
+            self.appearance.ui_font_family(),
+            self.styles.default.font_size.expect("Font size defined") - 1.,
+        )
+        .with_color(theme.accent().into_solid())
+        .with_selectable(false)
+        .soft_wrap(false)
+        .finish();
+        Some(
+            Container::new(badge)
+                .with_horizontal_padding(4.)
+                .with_background(internal_colors::fg_overlay_1(theme))
+                .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+                .with_margin_left(4.)
+                .finish(),
+        )
+    }
+
     fn render_tab_container(&self, is_hovered: bool) -> Box<dyn Element> {
         let is_tab_dragging = self.is_tab_dragging();
         let is_hovered = is_hovered && !self.tab_bar.is_any_tab_dragging;
@@ -1402,6 +1448,9 @@ impl<'a> TabComponent<'a> {
                 )
                 .finish(),
             );
+            if let Some(badge) = self.render_claude_profile_badge() {
+                flex_row.add_child(badge);
+            }
             Container::new(flex_row.finish())
                 .with_horizontal_padding(8.)
                 .finish()

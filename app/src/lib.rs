@@ -14,6 +14,7 @@ mod banner;
 mod billing;
 mod changelog_model;
 mod chip_configurator;
+mod claude_profiles;
 mod cloud_object;
 mod code;
 mod code_review;
@@ -77,6 +78,7 @@ mod shell_indicator;
 mod suggestions;
 mod system;
 mod tab;
+mod tab_analytics;
 #[cfg(test)]
 mod test_util;
 mod throttle;
@@ -1328,6 +1330,9 @@ pub(crate) fn initialize_app(
 
     #[cfg(feature = "local_tty")]
     terminal::available_shells::register(ctx);
+
+    claude_profiles::register(ctx);
+    tab_analytics::model::register(ctx);
 
     // Add truly global actions that don't depend on the existence of any view here
     ctx.add_global_action("app:toggle_user_ps1", move |_args: &(), ctx| {

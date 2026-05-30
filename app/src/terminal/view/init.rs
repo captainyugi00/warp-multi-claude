@@ -248,7 +248,7 @@ pub fn init(app: &mut AppContext) {
             ),
             FixedBinding::new(
                 cmd_or_ctrl_shift("d"),
-                TerminalAction::SplitRight(None),
+                TerminalAction::SplitRight(None, None),
                 id!("Terminal") & !id!("IMEOpen"),
             ),
             FixedBinding::new_per_platform(
@@ -256,7 +256,7 @@ pub fn init(app: &mut AppContext) {
                     mac: "cmd-shift-D",
                     linux_and_windows: "ctrl-shift-E",
                 },
-                TerminalAction::SplitDown(None),
+                TerminalAction::SplitDown(None, None),
                 id!("Terminal") & !id!("IMEOpen"),
             ),
             FixedBinding::new(

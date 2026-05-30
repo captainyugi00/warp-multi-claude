@@ -61,3 +61,9 @@ __pycache__/
 
 # Project notes
 .note/
+
+# Claude profiles (multi-account) feature: never commit account credentials or
+# profile sandboxes. The default sandbox location is %APPDATA%/~/.config, but a
+# user can point a sandbox dir anywhere, including inside the repo.
+**/.credentials.json
+**/claude-profiles/

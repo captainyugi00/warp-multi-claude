@@ -1091,10 +1091,10 @@ pub enum PaneEvent {
     CloseAndFocus {
         pane_to_focus: PaneId,
     },
-    SplitLeft(Option<AvailableShell>),
-    SplitRight(Option<AvailableShell>),
-    SplitUp(Option<AvailableShell>),
-    SplitDown(Option<AvailableShell>),
+    SplitLeft(Option<AvailableShell>, Option<i32>),
+    SplitRight(Option<AvailableShell>, Option<i32>),
+    SplitUp(Option<AvailableShell>, Option<i32>),
+    SplitDown(Option<AvailableShell>, Option<i32>),
     ToggleMaximized,
     /// Make this pane the focused pane.
     FocusSelf,

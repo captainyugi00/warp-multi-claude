@@ -38,6 +38,11 @@ pub trait TerminalManager: Any {
     /// [`DetachType::Moved`] and clean up only on [`DetachType::Closed`].
     fn on_view_detached(&self, _detach_type: DetachType, _app: &mut AppContext) {}
 
+    /// The OS process id of the shell, if it has spawned.
+    fn pid(&self) -> Option<u32> {
+        None
+    }
+
     /// Returns this [`TerminalManager`] as an [`Any`], to support downcasting.
     fn as_any(&self) -> &dyn Any;
 

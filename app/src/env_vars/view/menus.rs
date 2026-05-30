@@ -130,28 +130,28 @@ impl EnvVarCollectionView {
     ) -> ViewHandle<Menu<EnvVarCollectionAction>> {
         let split_pane_right = Self::item(
             "Split pane right",
-            EnvVarCollectionAction::EmitPaneEvent(PaneEvent::SplitRight(None)),
+            EnvVarCollectionAction::EmitPaneEvent(PaneEvent::SplitRight(None, None)),
             keybinding_name_to_display_string("pane_group:add_right", ctx),
             None,
         );
 
         let split_pane_left = Self::item(
             "Split pane left",
-            EnvVarCollectionAction::EmitPaneEvent(PaneEvent::SplitLeft(None)),
+            EnvVarCollectionAction::EmitPaneEvent(PaneEvent::SplitLeft(None, None)),
             keybinding_name_to_display_string("pane_group:add_left", ctx),
             None,
         );
 
         let split_pane_down = Self::item(
             "Split pane down",
-            EnvVarCollectionAction::EmitPaneEvent(PaneEvent::SplitDown(None)),
+            EnvVarCollectionAction::EmitPaneEvent(PaneEvent::SplitDown(None, None)),
             keybinding_name_to_display_string("pane_group:add_down", ctx),
             None,
         );
 
         let split_pane_up = Self::item(
             "Split pane up",
-            EnvVarCollectionAction::EmitPaneEvent(PaneEvent::SplitUp(None)),
+            EnvVarCollectionAction::EmitPaneEvent(PaneEvent::SplitUp(None, None)),
             keybinding_name_to_display_string("pane_group:add_up", ctx),
             None,
         );

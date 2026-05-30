@@ -159,9 +159,8 @@ pub struct TerminalManager {
     #[expect(dead_code)]
     remote_server_controller: ModelHandle<RemoteServerController>,
 
-    /// The process ID of the PTY. Purely used for integration tests. None if the PTY has not yet
-    /// been started.
-    #[cfg(feature = "integration_tests")]
+    /// The process ID of the PTY. Used by integration tests and the status bar. None if the PTY
+    /// has not yet been started.
     pid: Option<u32>,
 
     /// An inactive receiver for PTY reads that we can upgrade to an active
@@ -743,7 +742,6 @@ impl TerminalManager {
             pty_controller,
             remote_server_controller,
 
-            #[cfg(feature = "integration_tests")]
             pid: None,
 
             inactive_pty_reads_rx,
@@ -910,7 +908,6 @@ impl TerminalManager {
             }
         };
 
-        #[cfg(feature = "integration_tests")]
         let pid = pty.get_pid();
         #[cfg(unix)]
         let fd = pty.get_fd();
@@ -924,10 +921,7 @@ impl TerminalManager {
         );
 
         self.event_loop_handle = Some(event_loop_handle);
-        #[cfg(feature = "integration_tests")]
-        {
-            self.pid = Some(pid);
-        }
+        self.pid = Some(pid);
 
         self.view.update(ctx, |terminal_view, ctx| {
             terminal_view.on_shell_determined(ctx);
@@ -2441,8 +2435,9 @@ impl TerminalManager {
         });
     }
 
-    #[cfg(feature = "integration_tests")]
-    pub fn pid(&self) -> Option<u32> {
+    /// The OS process id of the shell, if the PTY has spawned. Used by integration tests and the
+    /// status bar.
+    pub fn current_pid(&self) -> Option<u32> {
         self.pid
     }
 
@@ -2578,6 +2573,10 @@ impl crate::terminal::TerminalManager for TerminalManager {
                 app,
             )
         }
+    }
+
+    fn pid(&self) -> Option<u32> {
+        TerminalManager::current_pid(self)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
