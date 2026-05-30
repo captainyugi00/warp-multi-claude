@@ -128,8 +128,16 @@ fn main() -> Result<()> {
         // Ideally we could access `CARGO_TARGET_DIR` but this doesn't exist at build time.
         // See https://github.com/rust-lang/cargo/issues/9661.
         //
-        // Cargo defaults to the `debug` profile.
-        let cargo_full_profile = env::var("CARGO_FULL_PROFILE").unwrap_or(String::from("debug"));
+        // Bundle scripts pass the exact target subdirectory via `CARGO_FULL_PROFILE`
+        // (needed for custom Cargo profiles, whose dir name differs from `PROFILE`).
+        // For a plain `cargo build`/`cargo build --release` that env var is unset,
+        // so fall back to Cargo's built-in `PROFILE` (`debug` or `release`) — which
+        // matches the target subdir for the default profiles. Without this fallback,
+        // `cargo build --release` copied the Windows DLLs into `target/debug`,
+        // leaving the release binary unable to load `conpty.dll` at runtime.
+        let cargo_full_profile = env::var("CARGO_FULL_PROFILE")
+            .or_else(|_| env::var("PROFILE"))
+            .unwrap_or_else(|_| String::from("debug"));
         let target_dir =
             app_target_dir(&cargo_full_profile).expect("Could not get app target directory");
         copy_windows_assets(&target_dir);
